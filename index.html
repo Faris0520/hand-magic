@@ -1,0 +1,1012 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090b0d">
+    <title>Hand Magic | A gesture-shaped particle field</title>
+    <!-- Design read: a live creative instrument for webcam users, with ENERGY 3 / RHYTHM 2 / MOTION 3. -->
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        --ink: #f3f0e9;
+        --muted: #c1c4c5;
+        --panel: rgba(8, 11, 13, 0.84);
+        --edge: rgba(226, 231, 228, 0.42);
+        --accent: #ffb36b;
+        --cool: #75d7c6;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        min-width: 320px;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #090b0d;
+        color: var(--ink);
+      }
+
+      body {
+        min-height: 100dvh;
+      }
+
+      button {
+        min-height: 46px;
+        padding: 0.7rem 1rem;
+        border: 1px solid var(--edge);
+        border-radius: 0.55rem;
+        background: rgba(14, 18, 19, 0.92);
+        color: var(--ink);
+        font: inherit;
+        font-size: 0.92rem;
+        font-weight: 650;
+        cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+      }
+
+      button:hover {
+        border-color: rgba(243, 240, 233, 0.65);
+        background: #1b2222;
+      }
+
+      button:active {
+        transform: translateY(1px);
+        background: #242d2b;
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.58;
+      }
+
+      a {
+        color: inherit;
+        cursor: pointer;
+      }
+
+      button:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+
+      #camera {
+        position: fixed;
+        z-index: 0;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        transform: scaleX(-1);
+        filter: brightness(0.31) saturate(0.72);
+        background: #090b0d;
+      }
+
+      #shade {
+        position: fixed;
+        z-index: 1;
+        inset: 0;
+        pointer-events: none;
+        background:
+          linear-gradient(180deg, rgba(5, 8, 10, 0.46), transparent 34%, transparent 65%, rgba(5, 8, 10, 0.5)),
+          rgba(5, 8, 10, 0.12);
+      }
+
+      #particle-canvas {
+        position: fixed;
+        z-index: 2;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        pointer-events: none;
+      }
+
+      .ui-layer {
+        position: fixed;
+        z-index: 3;
+        inset: 0;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        padding: clamp(0.9rem, 2.5vw, 2rem);
+        pointer-events: none;
+      }
+
+      .topline,
+      .bottomline {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+
+      .brand {
+        max-width: 18rem;
+      }
+
+      h1 {
+        margin: 0;
+        /* Georgia gives the title a tactile voice; system UI text keeps controls legible over live footage. */
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: clamp(1.7rem, 3.2vw, 2.65rem);
+        font-weight: 500;
+        letter-spacing: -0.045em;
+        line-height: 1;
+      }
+
+      .brand-note {
+        margin: 0.55rem 0 0;
+        color: var(--muted);
+        font-size: 0.86rem;
+        line-height: 1.4;
+      }
+
+      .controls,
+      .gesture-guide,
+      .gesture-readout,
+      .privacy-note {
+        pointer-events: auto;
+      }
+
+      .controls {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+      }
+
+      #camera-button {
+        /* Warm ember marks the one action needed to begin live tracking. */
+        border-color: rgba(255, 179, 107, 0.78);
+        background: #d77c3f;
+        color: #14100c;
+      }
+
+      #camera-button:hover {
+        border-color: #ffe0bb;
+        background: #ed9658;
+      }
+
+      #motion-button[aria-pressed="true"] {
+        border-color: rgba(117, 215, 198, 0.72);
+        color: #d7fff6;
+      }
+
+      .gesture-guide {
+        align-self: end;
+        /* The guide stays low and left so it leaves the center of the canvas for the particle forms. */
+        width: min(19rem, 100%);
+        padding: 1rem 1.1rem 1.05rem;
+        border: 1px solid var(--edge);
+        border-radius: 0.7rem;
+        background: var(--panel);
+        /* A restrained shadow separates the guide from the moving artwork without elevating every control. */
+        box-shadow: 0 16px 46px rgba(0, 0, 0, 0.2);
+        backdrop-filter: blur(12px);
+      }
+
+      .gesture-guide h2 {
+        margin: 0 0 0.75rem;
+        color: var(--ink);
+        font-size: 0.92rem;
+        font-weight: 680;
+      }
+
+      .gesture-guide ul {
+        display: grid;
+        gap: 0.55rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .gesture-guide li {
+        display: grid;
+        grid-template-columns: 6rem 1fr;
+        gap: 0.45rem;
+        color: var(--muted);
+        font-size: 0.82rem;
+        line-height: 1.35;
+      }
+
+      .gesture-guide strong {
+        color: var(--ink);
+        font-weight: 620;
+      }
+
+      .gesture-readout {
+        align-self: end;
+        justify-self: center;
+        margin: 0 1rem 0.65rem;
+        text-align: center;
+      }
+
+      .gesture-readout .eyebrow {
+        margin: 0 0 0.4rem;
+        color: var(--muted);
+        font-size: 0.76rem;
+      }
+
+      #gesture-name {
+        margin: 0;
+        color: var(--ink);
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: clamp(1.8rem, 4vw, 3rem);
+        font-weight: 500;
+        line-height: 1.05;
+        text-shadow: 0 2px 20px rgba(0, 0, 0, 0.7);
+      }
+
+      #status-message {
+        min-height: 1.35em;
+        max-width: 26rem;
+        margin: 0.5rem auto 0;
+        color: var(--muted);
+        font-size: 0.82rem;
+        line-height: 1.4;
+        text-wrap: balance;
+      }
+
+      #status-message[data-kind="error"] {
+        color: #ffd1b4;
+      }
+
+      .bottomline {
+        align-items: flex-end;
+      }
+
+      .privacy-note {
+        max-width: 18rem;
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.75rem;
+        line-height: 1.4;
+      }
+
+      #show-ui-button {
+        position: fixed;
+        z-index: 4;
+        top: max(0.75rem, env(safe-area-inset-top));
+        right: max(0.75rem, env(safe-area-inset-right));
+        display: none;
+      }
+
+      body.ui-hidden .ui-layer {
+        display: none;
+      }
+
+      body.ui-hidden #show-ui-button {
+        display: block;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .skip-navigation {
+        position: fixed;
+        z-index: 5;
+        top: 0.6rem;
+        left: 0.6rem;
+        transform: translateY(-160%);
+      }
+
+      .skip-navigation:focus-within {
+        transform: translateY(0);
+      }
+
+      .skip-navigation a {
+        display: block;
+        min-height: 44px;
+        padding: 0.7rem 0.9rem;
+        border: 1px solid var(--edge);
+        border-radius: 0.4rem;
+        background: #101515;
+        color: var(--ink);
+      }
+
+      .skip-navigation a:focus-visible,
+      main:focus {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+
+      .skip-navigation a:hover {
+        background: #1b2222;
+      }
+
+      .skip-navigation a:active {
+        background: #242d2b;
+      }
+
+      @media (max-width: 720px) {
+        .ui-layer {
+          padding: max(0.85rem, env(safe-area-inset-top)) max(0.85rem, env(safe-area-inset-right)) max(0.9rem, env(safe-area-inset-bottom)) max(0.85rem, env(safe-area-inset-left));
+        }
+
+        .topline {
+          align-items: flex-start;
+        }
+
+        .brand {
+          max-width: 10.5rem;
+        }
+
+        .brand-note {
+          max-width: 11rem;
+          font-size: 0.77rem;
+        }
+
+        .controls {
+          gap: 0.45rem;
+        }
+
+        .controls button {
+          min-height: 44px;
+          padding: 0.58rem 0.72rem;
+          font-size: 0.8rem;
+        }
+
+        .gesture-guide {
+          width: min(15.8rem, 58vw);
+          padding: 0.8rem 0.82rem;
+        }
+
+        .gesture-guide h2 {
+          margin-bottom: 0.55rem;
+          font-size: 0.84rem;
+        }
+
+        .gesture-guide ul {
+          gap: 0.42rem;
+        }
+
+        .gesture-guide li {
+          grid-template-columns: 4.7rem 1fr;
+          gap: 0.3rem;
+          font-size: 0.72rem;
+        }
+
+        .bottomline {
+          gap: 0.6rem;
+        }
+
+        .privacy-note {
+          max-width: 8.5rem;
+          font-size: 0.69rem;
+        }
+
+        .gesture-readout {
+          margin-bottom: 0.85rem;
+        }
+      }
+
+      @media (max-width: 420px) {
+        .topline {
+          flex-direction: column;
+          gap: 0.65rem;
+        }
+
+        .brand {
+          max-width: 100%;
+        }
+
+        .brand-note {
+          margin-top: 0.35rem;
+        }
+
+        .controls {
+          width: 100%;
+          justify-content: flex-start;
+          gap: 0.4rem;
+        }
+
+        .controls button {
+          flex: 1 1 0;
+          min-width: 0;
+          padding: 0.5rem 0.3rem;
+          font-size: 0.7rem;
+          white-space: nowrap;
+        }
+
+        main {
+          padding-top: 0.55rem;
+        }
+
+        .gesture-guide {
+          width: min(14rem, 61vw);
+        }
+
+        .gesture-readout {
+          align-self: center;
+          margin-bottom: 1rem;
+        }
+
+        .privacy-note {
+          max-width: 7rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <video id="camera" width="1280" height="720" autoplay muted playsinline aria-hidden="true"></video>
+    <div id="shade" aria-hidden="true"></div>
+    <canvas id="particle-canvas" aria-hidden="true"></canvas>
+
+    <nav class="skip-navigation" aria-label="Page navigation">
+      <a href="#main-content">Skip to the particle scene</a>
+    </nav>
+
+    <div class="ui-layer" id="ui-layer">
+      <header class="topline">
+        <div class="brand">
+          <h1>Hand Magic</h1>
+          <p class="brand-note">A particle field shaped by your hands.</p>
+        </div>
+        <div class="controls">
+          <button id="camera-button" type="button">Start Camera</button>
+          <button id="motion-button" type="button" aria-pressed="false">Pause motion</button>
+          <button id="hide-ui-button" type="button" aria-pressed="false">Hide UI</button>
+        </div>
+      </header>
+
+      <main id="main-content" tabindex="-1" aria-describedby="particle-description">
+        <section class="gesture-readout" aria-label="Current gesture">
+          <p class="eyebrow">CURRENT GESTURE</p>
+          <h2 id="gesture-name" aria-live="polite">Spiral galaxy</h2>
+          <p id="status-message" role="status" aria-live="polite">Mouse mode. Move your pointer or press 1–4, or 0 for galaxy.</p>
+        </section>
+      </main>
+
+      <footer class="bottomline">
+        <aside class="gesture-guide" aria-labelledby="guide-title">
+          <h2 id="guide-title">Gesture guide</h2>
+          <ul>
+            <li><strong>Open palm</strong><span>Spread nebula</span></li>
+            <li><strong>Fist</strong><span>Swirling black hole</span></li>
+            <li><strong>Pinch</strong><span>Ringed planet</span></li>
+            <li><strong>Peace sign</strong><span>Pulsing heart</span></li>
+            <li><strong>No hand</strong><span>Spiral galaxy</span></li>
+          </ul>
+        </aside>
+        <p class="privacy-note">Camera processing stays in this browser.</p>
+      </footer>
+    </div>
+    <button id="show-ui-button" type="button" aria-label="Show interface">Show UI</button>
+    <p class="sr-only" id="particle-description">Animated particles respond to webcam hand gestures or mouse and keyboard controls.</p>
+
+    <script type="module">
+      import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+
+      const video = document.querySelector("#camera");
+      const canvas = document.querySelector("#particle-canvas");
+      const cameraButton = document.querySelector("#camera-button");
+      const motionButton = document.querySelector("#motion-button");
+      const hideButton = document.querySelector("#hide-ui-button");
+      const showButton = document.querySelector("#show-ui-button");
+      const gestureName = document.querySelector("#gesture-name");
+      const statusMessage = document.querySelector("#status-message");
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      const gestures = ["galaxy", "open", "fist", "pinch", "peace"];
+      const gestureLabels = {
+        galaxy: "Spiral galaxy",
+        open: "Open palm",
+        fist: "Black hole",
+        pinch: "Ringed planet",
+        peace: "Peace sign"
+      };
+      const gestureHues = {
+        // Distinct gesture hues act as state cues; updateParticles eases between them.
+        galaxy: 0.55,
+        open: 0.47,
+        fist: 0.98,
+        pinch: 0.105,
+        peace: 0.91
+      };
+      const isSmallScreen = window.matchMedia("(max-width: 720px)").matches;
+      const particleCount = isSmallScreen ? 6800 : 15000;
+      const random = makeRandom(41027);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 80);
+      camera.position.z = 10.5;
+
+      // The dark camera scrim keeps the moving particle artwork legible without adding a separate hero panel.
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false, powerPreference: "high-performance" });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.7));
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+      const geometry = new THREE.BufferGeometry();
+      const positions = new Float32Array(particleCount * 3);
+      const colors = new Float32Array(particleCount * 3);
+      const scales = new Float32Array(particleCount);
+      const seeds = new Float32Array(particleCount * 5);
+      const point = new THREE.Vector3();
+      const target = new THREE.Vector3();
+      const state = {
+        gesture: "galaxy",
+        candidate: "galaxy",
+        candidateFrames: 0,
+        handX: 0,
+        handY: 0,
+        handZ: 0,
+        targetX: 0,
+        targetY: 0,
+        targetZ: 0,
+        pinchSize: 1,
+        targetPinchSize: 1,
+        mouseX: 0,
+        mouseY: 0,
+        mouseMode: true,
+        stream: null,
+        landmarker: null,
+        trackingFrame: 0,
+        lastVideoTime: -1,
+        detecting: false,
+        mouseGestureSelected: false,
+        colorBlend: gestureHues.galaxy,
+        hidden: false,
+        paused: false,
+        lastStatus: ""
+      };
+
+      for (let i = 0; i < particleCount; i += 1) {
+        const index = i * 3;
+        positions[index] = (random() - 0.5) * 8;
+        positions[index + 1] = (random() - 0.5) * 5;
+        positions[index + 2] = (random() - 0.5) * 2;
+        colors[index] = 1;
+        colors[index + 1] = 1;
+        colors[index + 2] = 1;
+        scales[i] = 0.65 + random() * 1.1;
+        seeds[i * 5] = random();
+        seeds[i * 5 + 1] = random();
+        seeds[i * 5 + 2] = random();
+        seeds[i * 5 + 3] = random();
+        seeds[i * 5 + 4] = random();
+      }
+
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      geometry.setAttribute("aScale", new THREE.BufferAttribute(scales, 1));
+
+      const glowCanvas = document.createElement("canvas");
+      glowCanvas.width = 64;
+      glowCanvas.height = 64;
+      const glowContext = glowCanvas.getContext("2d");
+      const glow = glowContext.createRadialGradient(32, 32, 1, 32, 32, 31);
+      glow.addColorStop(0, "rgba(255,255,255,1)");
+      glow.addColorStop(0.18, "rgba(255,255,255,0.93)");
+      glow.addColorStop(0.48, "rgba(255,255,255,0.35)");
+      glow.addColorStop(1, "rgba(255,255,255,0)");
+      glowContext.fillStyle = glow;
+      glowContext.fillRect(0, 0, 64, 64);
+      const glowTexture = new THREE.CanvasTexture(glowCanvas);
+
+      const material = new THREE.PointsMaterial({
+        size: isSmallScreen ? 0.078 : 0.066,
+        map: glowTexture,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true
+      });
+      const particles = new THREE.Points(geometry, material);
+      scene.add(particles);
+
+      const color = new THREE.Color();
+      const colorTarget = new THREE.Color();
+      const worldHeight = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      let worldWidth = worldHeight * camera.aspect;
+      const pointerTarget = { x: 0, y: 0 };
+      let animationFrame = 0;
+      let resizeTimer = 0;
+
+      function makeRandom(seed) {
+        let value = seed >>> 0;
+        return () => {
+          value = (value * 1664525 + 1013904223) >>> 0;
+          return value / 4294967296;
+        };
+      }
+
+      function setStatus(message, kind = "") {
+        if (state.lastStatus === message && statusMessage.dataset.kind === kind) return;
+        state.lastStatus = message;
+        statusMessage.textContent = message;
+        statusMessage.dataset.kind = kind;
+      }
+
+      function setGesture(nextGesture, stable = true) {
+        if (!gestures.includes(nextGesture)) return;
+        if (!stable) {
+          state.candidate = nextGesture;
+          state.candidateFrames = 0;
+          return;
+        }
+        if (nextGesture !== state.candidate) {
+          state.candidate = nextGesture;
+          state.candidateFrames = 1;
+          return;
+        }
+        state.candidateFrames += 1;
+        if (state.candidateFrames >= 7 && state.gesture !== nextGesture) {
+          state.gesture = nextGesture;
+          gestureName.textContent = gestureLabels[nextGesture];
+        }
+      }
+
+      function worldHandPosition(x, y, z = 0) {
+        return {
+          x: (0.5 - x) * worldWidth * 0.78,
+          y: (0.5 - y) * worldHeight * 0.78,
+          z: THREE.MathUtils.clamp((0.5 - z) * 2.4, -1.2, 1.2)
+        };
+      }
+
+      function classifyHand(landmarks) {
+        const thumb = landmarks[4];
+        const indexTip = landmarks[8];
+        const pinchDistance = Math.hypot(thumb.x - indexTip.x, thumb.y - indexTip.y);
+        if (pinchDistance < 0.065) {
+          return { gesture: "pinch", size: THREE.MathUtils.clamp(1.15 + (0.13 - pinchDistance) * 8.2, 0.95, 1.75) };
+        }
+
+        const indexUp = landmarks[8].y < landmarks[6].y - 0.025;
+        const middleUp = landmarks[12].y < landmarks[10].y - 0.025;
+        const ringUp = landmarks[16].y < landmarks[14].y - 0.015;
+        const pinkyUp = landmarks[20].y < landmarks[18].y - 0.015;
+        if (indexUp && middleUp && !ringUp && !pinkyUp) return { gesture: "peace", size: 1 };
+        if (indexUp && middleUp && ringUp && pinkyUp) return { gesture: "open", size: 1 };
+        if (!indexUp && !middleUp && !ringUp && !pinkyUp) return { gesture: "fist", size: 1 };
+        return { gesture: state.gesture === "galaxy" ? "open" : state.gesture, size: 1 };
+      }
+
+      function processHands(now) {
+        if (!state.landmarker || state.mouseMode || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+        if (state.detecting || video.currentTime === state.lastVideoTime || now - state.trackingFrame < 42) return;
+        state.trackingFrame = now;
+        state.lastVideoTime = video.currentTime;
+        state.detecting = true;
+        try {
+          const result = state.landmarker.detectForVideo(video, now);
+          const landmarks = result.landmarks?.[0];
+          if (landmarks) {
+            const palm = landmarks[9];
+            const hand = worldHandPosition(palm.x, palm.y, palm.z);
+            state.targetX = hand.x;
+            state.targetY = hand.y;
+            state.targetZ = hand.z;
+            const detected = classifyHand(landmarks);
+            state.targetPinchSize = detected.size;
+            setGesture(detected.gesture);
+          } else {
+            state.targetX = 0;
+            state.targetY = 0;
+            state.targetZ = 0;
+            state.targetPinchSize = 1;
+            setGesture("galaxy");
+          }
+        } catch (error) {
+          console.error("Hand tracking frame failed.", error);
+          stopCamera();
+          setStatus("Hand tracking stopped. Mouse mode is active. Try Start Camera again.", "error");
+        } finally {
+          state.detecting = false;
+        }
+      }
+
+      function fillShape(i, time) {
+        const offset = i * 5;
+        const a = seeds[offset];
+        const b = seeds[offset + 1];
+        const c = seeds[offset + 2];
+        const d = seeds[offset + 3];
+        const e = seeds[offset + 4];
+        const angle = a * Math.PI * 2;
+        let x = 0;
+        let y = 0;
+        let z = 0;
+
+        if (state.gesture === "open") {
+          const radius = Math.sqrt(b) * (1.1 + c * 1.1);
+          const flutter = reduceMotion.matches ? 0 : Math.sin(time * 0.0007 + angle * 3 + c * 8) * 0.13;
+          x = Math.cos(angle) * radius * 1.35 + flutter;
+          y = Math.sin(angle) * radius * 0.92 + Math.cos(angle * 2.7 + d * 6) * 0.28;
+          z = (d - 0.5) * 1.65 + Math.sin(angle * 2 + time * 0.0004) * 0.2;
+        } else if (state.gesture === "fist") {
+          const radius = 0.22 + Math.pow(b, 1.35) * 2.15;
+          const secondArm = e < 0.5 ? 0 : Math.PI;
+          const spin = radius * 2.35 + secondArm + (e - 0.5) * 0.35 + time * (reduceMotion.matches ? 0 : 0.00072);
+          x = Math.cos(spin) * radius;
+          y = Math.sin(spin) * radius;
+          z = (d - 0.5) * (0.25 + radius * 0.25);
+        } else if (state.gesture === "pinch") {
+          const size = state.pinchSize;
+          if (a < 0.32) {
+            const latitude = Math.acos(2 * b - 1);
+            const longitude = angle;
+            const radius = 0.82 * size;
+            x = Math.sin(latitude) * Math.cos(longitude) * radius;
+            y = Math.cos(latitude) * radius;
+            z = Math.sin(latitude) * Math.sin(longitude) * radius;
+          } else {
+            const ringRadius = (1.2 + c * 1.2) * size;
+            const ringAngle = angle;
+            const tilt = 0.48;
+            x = Math.cos(ringAngle) * ringRadius;
+            y = Math.sin(ringAngle) * ringRadius * Math.sin(tilt) + (d - 0.5) * 0.045;
+            z = Math.sin(ringAngle) * ringRadius * Math.cos(tilt);
+          }
+        } else if (state.gesture === "peace") {
+          const theta = angle;
+          const fill = Math.sqrt(b);
+          const pulse = reduceMotion.matches ? 1 : 1 + Math.sin(time * 0.0025) * 0.065;
+          const boundaryX = 16 * Math.pow(Math.sin(theta), 3);
+          const boundaryY = 13 * Math.cos(theta) - 5 * Math.cos(2 * theta) - 2 * Math.cos(3 * theta) - Math.cos(4 * theta);
+          x = boundaryX * 0.145 * fill * pulse;
+          y = boundaryY * 0.145 * fill * pulse + 0.12;
+          z = (d - 0.5) * 1.05 * Math.sqrt(Math.max(0, 1 - fill * fill * 0.45));
+          const rotate = reduceMotion.matches ? 0 : Math.sin(time * 0.00045) * 0.12;
+          const rotatedX = x * Math.cos(rotate) - z * Math.sin(rotate);
+          z = x * Math.sin(rotate) + z * Math.cos(rotate);
+          x = rotatedX;
+        } else {
+          const radius = Math.sqrt(b) * 3.05;
+          const arm = Math.floor(c * 3);
+          const spread = (e - 0.5) * 0.72;
+          const spin = radius * 2.05 + arm * (Math.PI * 2 / 3) + spread + time * (reduceMotion.matches ? 0 : 0.00016);
+          x = Math.cos(spin) * radius;
+          y = Math.sin(spin) * radius * 0.67;
+          z = (d - 0.5) * (0.3 + radius * 0.12);
+        }
+
+        const originX = state.gesture === "galaxy" ? 0 : state.handX;
+        const originY = state.gesture === "galaxy" ? 0 : state.handY;
+        const originZ = state.gesture === "galaxy" ? 0 : state.handZ;
+        if (state.gesture === "fist") {
+          const collapse = 0.62 + e * 0.38;
+          x *= collapse;
+          y *= collapse;
+        }
+        target.set(x + originX, y + originY, z + originZ);
+        return target;
+      }
+
+      function updateParticles(time) {
+        state.handX += (state.targetX - state.handX) * 0.19;
+        state.handY += (state.targetY - state.handY) * 0.19;
+        state.handZ += (state.targetZ - state.handZ) * 0.19;
+        state.pinchSize += (state.targetPinchSize - state.pinchSize) * 0.14;
+        const desiredHue = gestureHues[state.gesture];
+        let hueDelta = desiredHue - state.colorBlend;
+        if (hueDelta > 0.5) hueDelta -= 1;
+        if (hueDelta < -0.5) hueDelta += 1;
+        state.colorBlend = (state.colorBlend + hueDelta * 0.035 + 1) % 1;
+
+        const pos = geometry.attributes.position.array;
+        const col = geometry.attributes.color.array;
+        for (let i = 0; i < particleCount; i += 1) {
+          const desired = fillShape(i, time);
+          const index = i * 3;
+          const ease = state.gesture === "galaxy" ? 0.045 : 0.075;
+          pos[index] += (desired.x - pos[index]) * ease;
+          pos[index + 1] += (desired.y - pos[index + 1]) * ease;
+          pos[index + 2] += (desired.z - pos[index + 2]) * ease;
+
+          const hue = (state.colorBlend + seeds[i * 5 + 2] * 0.055) % 1;
+          colorTarget.setHSL(hue, 0.72, 0.56 + seeds[i * 5 + 4] * 0.15);
+          color.setRGB(col[index], col[index + 1], col[index + 2]);
+          color.lerp(colorTarget, 0.035);
+          col[index] = color.r;
+          col[index + 1] = color.g;
+          col[index + 2] = color.b;
+        }
+        geometry.attributes.position.needsUpdate = true;
+        geometry.attributes.color.needsUpdate = true;
+        geometry.computeBoundingSphere();
+      }
+
+      function animate(now) {
+        animationFrame = window.requestAnimationFrame(animate);
+        if (!state.paused) {
+          processHands(now);
+          if (state.mouseMode) {
+            state.targetX += (pointerTarget.x - state.targetX) * 0.08;
+            state.targetY += (pointerTarget.y - state.targetY) * 0.08;
+          }
+          updateParticles(now);
+        }
+        renderer.render(scene, camera);
+      }
+
+      async function startCamera() {
+        if (state.stream) {
+          stopCamera();
+          state.mouseMode = true;
+          cameraButton.textContent = "Start Camera";
+          setStatus("Mouse mode. Move your pointer or press 1–4, or 0 for galaxy.");
+          return;
+        }
+
+        cameraButton.disabled = true;
+        cameraButton.textContent = "Starting camera…";
+        setStatus("Requesting camera access. The video stays on this device.");
+        try {
+          if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser does not support camera access.");
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: "user",
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            }
+          });
+          state.stream = stream;
+          video.srcObject = stream;
+          await video.play();
+
+          const vision = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs");
+          const fileset = await vision.FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm"
+          );
+          const trackingOptions = {
+            runningMode: "VIDEO",
+            numHands: 1,
+            minHandDetectionConfidence: 0.58,
+            minHandPresenceConfidence: 0.55,
+            minTrackingConfidence: 0.55
+          };
+          const modelAssetPath = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+          try {
+            state.landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+              ...trackingOptions,
+              baseOptions: { modelAssetPath, delegate: "GPU" }
+            });
+          } catch (gpuError) {
+            console.warn("GPU hand tracking is unavailable. Trying CPU tracking.", gpuError);
+            state.landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+              ...trackingOptions,
+              baseOptions: { modelAssetPath, delegate: "CPU" }
+            });
+          }
+          state.mouseMode = false;
+          state.mouseGestureSelected = false;
+          state.candidate = state.gesture;
+          state.candidateFrames = 7;
+          cameraButton.disabled = false;
+          cameraButton.textContent = "Stop Camera";
+          setStatus("Camera on. Hold a gesture steady to change the particle field.");
+        } catch (error) {
+          console.error("Camera or hand tracking could not start.", error);
+          stopCamera();
+          state.mouseMode = true;
+          cameraButton.disabled = false;
+          cameraButton.textContent = "Start Camera";
+          setStatus("Camera unavailable. Mouse mode is active. Move the pointer or use 1–4, or 0 for galaxy.", "error");
+        }
+      }
+
+      function stopCamera() {
+        if (state.stream) {
+          for (const track of state.stream.getTracks()) track.stop();
+        }
+        state.stream = null;
+        video.srcObject = null;
+        if (state.landmarker) {
+          state.landmarker.close();
+          state.landmarker = null;
+        }
+      }
+
+      function resize() {
+        renderer.setSize(window.innerWidth, window.innerHeight, false);
+        camera.aspect = window.innerWidth / window.innerHeight;
+        worldWidth = worldHeight * camera.aspect;
+        camera.updateProjectionMatrix();
+      }
+
+      cameraButton.addEventListener("click", startCamera);
+      motionButton.addEventListener("click", () => {
+        state.paused = !state.paused;
+        motionButton.textContent = state.paused ? "Resume motion" : "Pause motion";
+        motionButton.setAttribute("aria-pressed", String(state.paused));
+      });
+      hideButton.addEventListener("click", () => {
+        state.hidden = true;
+        document.body.classList.add("ui-hidden");
+        showButton.focus();
+        hideButton.setAttribute("aria-pressed", "true");
+      });
+      showButton.addEventListener("click", () => {
+        state.hidden = false;
+        document.body.classList.remove("ui-hidden");
+        hideButton.setAttribute("aria-pressed", "false");
+        hideButton.focus();
+      });
+
+      window.addEventListener("pointermove", (event) => {
+        pointerTarget.x = (event.clientX / window.innerWidth - 0.5) * worldWidth * 0.78;
+        pointerTarget.y = (0.5 - event.clientY / window.innerHeight) * worldHeight * 0.78;
+        if (state.mouseMode) {
+          state.targetX = pointerTarget.x;
+          state.targetY = pointerTarget.y;
+          if (!state.mouseGestureSelected && state.gesture === "galaxy") {
+            state.gesture = "open";
+            state.candidate = "open";
+            state.candidateFrames = 7;
+            gestureName.textContent = gestureLabels.open;
+            setStatus("Mouse mode. Open palm.");
+          }
+        }
+      }, { passive: true });
+
+      window.addEventListener("keydown", (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+        const keyMap = { "0": "galaxy", "1": "open", "2": "fist", "3": "pinch", "4": "peace" };
+        const editable = event.target instanceof Element && event.target.matches("input, textarea, select");
+        if (keyMap[event.key] && state.mouseMode) {
+          state.mouseGestureSelected = true;
+          state.candidateFrames = 7;
+          state.candidate = keyMap[event.key];
+          state.gesture = keyMap[event.key];
+          gestureName.textContent = gestureLabels[state.gesture];
+          setStatus(event.key === "0" ? "Mouse mode. Galaxy view." : `Mouse mode. ${gestureLabels[state.gesture]}.`);
+        } else if (event.key.toLowerCase() === "h" && !editable) {
+          if (state.hidden) showButton.click();
+          else hideButton.click();
+        } else if (event.key.toLowerCase() === "p" && !editable) {
+          motionButton.click();
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(resize, 90);
+      });
+
+      window.addEventListener("pagehide", () => {
+        window.cancelAnimationFrame(animationFrame);
+        stopCamera();
+        geometry.dispose();
+        material.dispose();
+        glowTexture.dispose();
+        renderer.dispose();
+      });
+
+      window.addEventListener("beforeunload", stopCamera);
+      window.requestAnimationFrame(animate);
+    </script>
+  </body>
+</html>
