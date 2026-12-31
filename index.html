@@ -181,6 +181,11 @@
         color: #d7fff6;
       }
 
+      #sound-button[aria-pressed="true"] {
+        border-color: rgba(117, 215, 198, 0.72);
+        color: #d7fff6;
+      }
+
       .gesture-guide {
         align-self: end;
         /* The guide stays low and left so it leaves the center of the canvas for the particle forms. */
@@ -439,12 +444,13 @@
 
         .controls {
           width: 100%;
-          justify-content: flex-start;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 0.4rem;
         }
 
         .controls button {
-          flex: 1 1 0;
+          width: 100%;
           min-width: 0;
           padding: 0.5rem 0.3rem;
           font-size: 0.7rem;
@@ -499,6 +505,7 @@
         <div class="controls">
           <button id="camera-button" type="button">Start Camera</button>
           <button id="motion-button" type="button" aria-pressed="false">Pause motion</button>
+          <button id="sound-button" type="button" aria-pressed="false">Sound off</button>
           <button id="hide-ui-button" type="button" aria-pressed="false">Hide UI</button>
         </div>
       </header>
@@ -538,6 +545,7 @@
       const canvas = document.querySelector("#particle-canvas");
       const cameraButton = document.querySelector("#camera-button");
       const motionButton = document.querySelector("#motion-button");
+      const soundButton = document.querySelector("#sound-button");
       const hideButton = document.querySelector("#hide-ui-button");
       const showButton = document.querySelector("#show-ui-button");
       const gestureName = document.querySelector("#gesture-name");
@@ -580,18 +588,29 @@
       const seeds = new Float32Array(particleCount * 5);
       const point = new THREE.Vector3();
       const target = new THREE.Vector3();
+      function createHandSlot(side) {
+        return {
+          side,
+          active: false,
+          gesture: "galaxy",
+          candidate: "galaxy",
+          candidateFrames: 0,
+          x: 0,
+          y: 0,
+          z: 0,
+          targetX: 0,
+          targetY: 0,
+          targetZ: 0,
+          pinchSize: 1,
+          targetPinchSize: 1,
+          burst: 0,
+          missingFrames: 0
+        };
+      }
+
+      const handSlots = [createHandSlot("Left"), createHandSlot("Right")];
+      const mouseHand = createHandSlot("Mouse");
       const state = {
-        gesture: "galaxy",
-        candidate: "galaxy",
-        candidateFrames: 0,
-        handX: 0,
-        handY: 0,
-        handZ: 0,
-        targetX: 0,
-        targetY: 0,
-        targetZ: 0,
-        pinchSize: 1,
-        targetPinchSize: 1,
         mouseX: 0,
         mouseY: 0,
         mouseMode: true,
@@ -601,7 +620,9 @@
         lastVideoTime: -1,
         detecting: false,
         mouseGestureSelected: false,
-        colorBlend: gestureHues.galaxy,
+        audioContext: null,
+        soundEnabled: false,
+        displayedHandCount: 0,
         hidden: false,
         paused: false,
         lastStatus: ""
@@ -641,7 +662,8 @@
       const glowTexture = new THREE.CanvasTexture(glowCanvas);
 
       const material = new THREE.PointsMaterial({
-        size: isSmallScreen ? 0.078 : 0.066,
+        // The larger glow keeps the particle field cinematic instead of reading as fine static grain.
+        size: isSmallScreen ? 0.088 : 0.076,
         map: glowTexture,
         vertexColors: true,
         transparent: true,
@@ -676,22 +698,37 @@
         statusMessage.dataset.kind = kind;
       }
 
-      function setGesture(nextGesture, stable = true) {
+      function playGestureSound(gesture) {
+        if (!state.soundEnabled || !state.audioContext || state.audioContext.state !== "running") return;
+        const frequencies = { galaxy: 196, open: 293.66, fist: 130.81, pinch: 392, peace: 329.63 };
+        const context = state.audioContext;
+        const now = context.currentTime;
+        const oscillator = context.createOscillator();
+        const volume = context.createGain();
+        oscillator.type = gesture === "fist" ? "triangle" : "sine";
+        oscillator.frequency.setValueAtTime(frequencies[gesture], now);
+        oscillator.frequency.exponentialRampToValueAtTime(frequencies[gesture] * 1.18, now + 0.12);
+        volume.gain.setValueAtTime(0.0001, now);
+        volume.gain.exponentialRampToValueAtTime(0.045, now + 0.015);
+        volume.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        oscillator.connect(volume);
+        volume.connect(context.destination);
+        oscillator.start(now);
+        oscillator.stop(now + 0.25);
+      }
+
+      function setHandGesture(hand, nextGesture) {
         if (!gestures.includes(nextGesture)) return;
-        if (!stable) {
-          state.candidate = nextGesture;
-          state.candidateFrames = 0;
+        if (nextGesture !== hand.candidate) {
+          hand.candidate = nextGesture;
+          hand.candidateFrames = 1;
           return;
         }
-        if (nextGesture !== state.candidate) {
-          state.candidate = nextGesture;
-          state.candidateFrames = 1;
-          return;
-        }
-        state.candidateFrames += 1;
-        if (state.candidateFrames >= 7 && state.gesture !== nextGesture) {
-          state.gesture = nextGesture;
-          gestureName.textContent = gestureLabels[nextGesture];
+        hand.candidateFrames += 1;
+        if (hand.candidateFrames >= 7 && hand.gesture !== nextGesture) {
+          hand.gesture = nextGesture;
+          hand.burst = 1;
+          playGestureSound(nextGesture);
         }
       }
 
@@ -718,7 +755,31 @@
         if (indexUp && middleUp && !ringUp && !pinkyUp) return { gesture: "peace", size: 1 };
         if (indexUp && middleUp && ringUp && pinkyUp) return { gesture: "open", size: 1 };
         if (!indexUp && !middleUp && !ringUp && !pinkyUp) return { gesture: "fist", size: 1 };
-        return { gesture: state.gesture === "galaxy" ? "open" : state.gesture, size: 1 };
+        return { gesture: "open", size: 1 };
+      }
+
+      function updateGestureReadout(activeHands) {
+        const firstGesture = activeHands[0]?.gesture;
+        const secondGesture = activeHands[1]?.gesture;
+        const label = activeHands.length === 0
+          ? gestureLabels.galaxy
+          : activeHands.length === 1
+            ? gestureLabels[firstGesture]
+            : firstGesture === secondGesture
+              ? `${gestureLabels[firstGesture]} (both hands)`
+              : `${gestureLabels[firstGesture]} + ${gestureLabels[secondGesture]}`;
+        if (gestureName.textContent !== label) gestureName.textContent = label;
+
+        if (state.mouseMode) return;
+        if (activeHands.length !== state.displayedHandCount) {
+          state.displayedHandCount = activeHands.length;
+          const status = activeHands.length === 0
+            ? "Camera on. Show up to two hands to shape separate particle forms."
+            : activeHands.length === 1
+              ? "Tracking one hand. Hold a gesture steady to change its particle form."
+              : "Tracking two hands. Each hand shapes its own particle form.";
+          setStatus(status);
+        }
       }
 
       function processHands(now) {
@@ -729,23 +790,41 @@
         state.detecting = true;
         try {
           const result = state.landmarker.detectForVideo(video, now);
-          const landmarks = result.landmarks?.[0];
-          if (landmarks) {
+          const detectedSlots = new Set();
+          for (let index = 0; index < (result.landmarks?.length ?? 0); index += 1) {
+            const landmarks = result.landmarks[index];
+            const handedness = result.handedness?.[index]?.[0]?.categoryName;
+            const side = handedness === "Left" || handedness === "Right" ? handedness : index === 0 ? "Left" : "Right";
+            const hand = handSlots.find((slot) => slot.side === side);
+            if (!hand || detectedSlots.has(hand)) continue;
+            detectedSlots.add(hand);
             const palm = landmarks[9];
-            const hand = worldHandPosition(palm.x, palm.y, palm.z);
-            state.targetX = hand.x;
-            state.targetY = hand.y;
-            state.targetZ = hand.z;
+            const position = worldHandPosition(palm.x, palm.y, palm.z);
+            hand.targetX = position.x;
+            hand.targetY = position.y;
+            hand.targetZ = position.z;
+            hand.active = true;
+            hand.missingFrames = 0;
             const detected = classifyHand(landmarks);
-            state.targetPinchSize = detected.size;
-            setGesture(detected.gesture);
-          } else {
-            state.targetX = 0;
-            state.targetY = 0;
-            state.targetZ = 0;
-            state.targetPinchSize = 1;
-            setGesture("galaxy");
+            hand.targetPinchSize = detected.size;
+            setHandGesture(hand, detected.gesture);
           }
+
+          for (const hand of handSlots) {
+            if (detectedSlots.has(hand)) continue;
+            hand.missingFrames += 1;
+            if (hand.missingFrames >= 5) {
+              hand.active = false;
+              hand.targetX = 0;
+              hand.targetY = 0;
+              hand.targetZ = 0;
+              hand.targetPinchSize = 1;
+              hand.gesture = "galaxy";
+              hand.candidate = "galaxy";
+              hand.candidateFrames = 0;
+            }
+          }
+          updateGestureReadout(handSlots.filter((hand) => hand.active));
         } catch (error) {
           console.error("Hand tracking frame failed.", error);
           stopCamera();
@@ -755,7 +834,7 @@
         }
       }
 
-      function fillShape(i, time) {
+      function fillShape(i, time, hand) {
         const offset = i * 5;
         const a = seeds[offset];
         const b = seeds[offset + 1];
@@ -763,25 +842,26 @@
         const d = seeds[offset + 3];
         const e = seeds[offset + 4];
         const angle = a * Math.PI * 2;
+        const gesture = hand?.gesture ?? "galaxy";
         let x = 0;
         let y = 0;
         let z = 0;
 
-        if (state.gesture === "open") {
+        if (gesture === "open") {
           const radius = Math.sqrt(b) * (1.1 + c * 1.1);
           const flutter = reduceMotion.matches ? 0 : Math.sin(time * 0.0007 + angle * 3 + c * 8) * 0.13;
           x = Math.cos(angle) * radius * 1.35 + flutter;
           y = Math.sin(angle) * radius * 0.92 + Math.cos(angle * 2.7 + d * 6) * 0.28;
           z = (d - 0.5) * 1.65 + Math.sin(angle * 2 + time * 0.0004) * 0.2;
-        } else if (state.gesture === "fist") {
+        } else if (gesture === "fist") {
           const radius = 0.22 + Math.pow(b, 1.35) * 2.15;
           const secondArm = e < 0.5 ? 0 : Math.PI;
           const spin = radius * 2.35 + secondArm + (e - 0.5) * 0.35 + time * (reduceMotion.matches ? 0 : 0.00072);
           x = Math.cos(spin) * radius;
           y = Math.sin(spin) * radius;
           z = (d - 0.5) * (0.25 + radius * 0.25);
-        } else if (state.gesture === "pinch") {
-          const size = state.pinchSize;
+        } else if (gesture === "pinch") {
+          const size = hand.pinchSize;
           if (a < 0.32) {
             const latitude = Math.acos(2 * b - 1);
             const longitude = angle;
@@ -797,7 +877,7 @@
             y = Math.sin(ringAngle) * ringRadius * Math.sin(tilt) + (d - 0.5) * 0.045;
             z = Math.sin(ringAngle) * ringRadius * Math.cos(tilt);
           }
-        } else if (state.gesture === "peace") {
+        } else if (gesture === "peace") {
           const theta = angle;
           const fill = Math.sqrt(b);
           const pulse = reduceMotion.matches ? 1 : 1 + Math.sin(time * 0.0025) * 0.065;
@@ -820,10 +900,22 @@
           z = (d - 0.5) * (0.3 + radius * 0.12);
         }
 
-        const originX = state.gesture === "galaxy" ? 0 : state.handX;
-        const originY = state.gesture === "galaxy" ? 0 : state.handY;
-        const originZ = state.gesture === "galaxy" ? 0 : state.handZ;
-        if (state.gesture === "fist") {
+        const burst = reduceMotion.matches ? 0 : hand?.burst ?? 0;
+        if (burst > 0) {
+          const radius = Math.hypot(x, y);
+          const waveRadius = gesture === "fist" ? burst * 3.4 : (1 - burst) * 3.4;
+          // A moving shockwave makes a stable gesture change land with a visible impact.
+          const shockwave = Math.max(0, 1 - Math.abs(radius - waveRadius) * 4) * burst * 0.7;
+          const direction = radius > 0.001 ? 1 / radius : 0;
+          x += x * direction * shockwave;
+          y += y * direction * shockwave;
+          z += (e - 0.5) * shockwave * 1.2;
+        }
+
+        const originX = gesture === "galaxy" ? 0 : hand.x;
+        const originY = gesture === "galaxy" ? 0 : hand.y;
+        const originZ = gesture === "galaxy" ? 0 : hand.z;
+        if (gesture === "fist") {
           const collapse = 0.62 + e * 0.38;
           x *= collapse;
           y *= collapse;
@@ -833,28 +925,56 @@
       }
 
       function updateParticles(time) {
-        state.handX += (state.targetX - state.handX) * 0.19;
-        state.handY += (state.targetY - state.handY) * 0.19;
-        state.handZ += (state.targetZ - state.handZ) * 0.19;
-        state.pinchSize += (state.targetPinchSize - state.pinchSize) * 0.14;
-        const desiredHue = gestureHues[state.gesture];
-        let hueDelta = desiredHue - state.colorBlend;
-        if (hueDelta > 0.5) hueDelta -= 1;
-        if (hueDelta < -0.5) hueDelta += 1;
-        state.colorBlend = (state.colorBlend + hueDelta * 0.035 + 1) % 1;
+        for (const hand of handSlots) {
+          hand.x += (hand.targetX - hand.x) * 0.19;
+          hand.y += (hand.targetY - hand.y) * 0.19;
+          hand.z += (hand.targetZ - hand.z) * 0.19;
+          hand.pinchSize += (hand.targetPinchSize - hand.pinchSize) * 0.14;
+        }
+        mouseHand.x += (mouseHand.targetX - mouseHand.x) * 0.19;
+        mouseHand.y += (mouseHand.targetY - mouseHand.y) * 0.19;
+        mouseHand.z += (mouseHand.targetZ - mouseHand.z) * 0.19;
+        mouseHand.pinchSize += (mouseHand.targetPinchSize - mouseHand.pinchSize) * 0.14;
+        for (const hand of handSlots) hand.burst = reduceMotion.matches || hand.burst < 0.003 ? 0 : hand.burst * 0.94;
+        mouseHand.burst = reduceMotion.matches || mouseHand.burst < 0.003 ? 0 : mouseHand.burst * 0.94;
+        const activeHands = state.mouseMode
+          ? mouseHand.gesture === "galaxy" ? [] : [mouseHand]
+          : handSlots.filter((hand) => hand.active);
+        const zoomTargets = activeHands.map((hand) => {
+          if (hand.gesture === "fist") return 8.9;
+          if (hand.gesture === "peace") return 9.2;
+          if (hand.gesture === "pinch") return 10.2 - (hand.pinchSize - 1) * 0.9;
+          return 9.6;
+        });
+        const targetZoom = zoomTargets.length ? Math.min(...zoomTargets) : 10.5;
+        const focusX = activeHands.length
+          ? activeHands.reduce((sum, hand) => sum + hand.x, 0) / activeHands.length / worldWidth
+          : 0;
+        const animateBurst = !reduceMotion.matches;
+        if (!animateBurst) {
+          camera.position.z = 10.5;
+          camera.rotation.z = 0;
+        } else {
+          // The slow dolly and bank add cinematic scale without stealing the gesture's focus.
+          camera.position.z += (targetZoom - camera.position.z) * 0.025;
+          camera.rotation.z += (THREE.MathUtils.clamp(-focusX * 0.045, -0.035, 0.035) - camera.rotation.z) * 0.025;
+        }
 
         const pos = geometry.attributes.position.array;
         const col = geometry.attributes.color.array;
         for (let i = 0; i < particleCount; i += 1) {
-          const desired = fillShape(i, time);
+          const hand = activeHands.length === 0 ? null : activeHands[i % activeHands.length];
+          const gesture = hand?.gesture ?? "galaxy";
+          const desired = fillShape(i, time, hand);
           const index = i * 3;
-          const ease = state.gesture === "galaxy" ? 0.045 : 0.075;
+          const ease = gesture === "galaxy" ? 0.045 : 0.075;
           pos[index] += (desired.x - pos[index]) * ease;
           pos[index + 1] += (desired.y - pos[index + 1]) * ease;
           pos[index + 2] += (desired.z - pos[index + 2]) * ease;
 
-          const hue = (state.colorBlend + seeds[i * 5 + 2] * 0.055) % 1;
-          colorTarget.setHSL(hue, 0.72, 0.56 + seeds[i * 5 + 4] * 0.15);
+          const hue = (gestureHues[gesture] + seeds[i * 5 + 2] * 0.055) % 1;
+          const burstLight = animateBurst ? hand?.burst ?? 0 : 0;
+          colorTarget.setHSL(hue, 0.78, Math.min(0.82, 0.58 + seeds[i * 5 + 4] * 0.15 + burstLight * 0.13));
           color.setRGB(col[index], col[index + 1], col[index + 2]);
           color.lerp(colorTarget, 0.035);
           col[index] = color.r;
@@ -871,8 +991,8 @@
         if (!state.paused) {
           processHands(now);
           if (state.mouseMode) {
-            state.targetX += (pointerTarget.x - state.targetX) * 0.08;
-            state.targetY += (pointerTarget.y - state.targetY) * 0.08;
+            mouseHand.targetX += (pointerTarget.x - mouseHand.targetX) * 0.08;
+            mouseHand.targetY += (pointerTarget.y - mouseHand.targetY) * 0.08;
           }
           updateParticles(now);
         }
@@ -911,7 +1031,7 @@
           );
           const trackingOptions = {
             runningMode: "VIDEO",
-            numHands: 1,
+            numHands: 2,
             minHandDetectionConfidence: 0.58,
             minHandPresenceConfidence: 0.55,
             minTrackingConfidence: 0.55
@@ -931,8 +1051,13 @@
           }
           state.mouseMode = false;
           state.mouseGestureSelected = false;
-          state.candidate = state.gesture;
-          state.candidateFrames = 7;
+          state.displayedHandCount = 0;
+          for (const hand of handSlots) {
+            hand.active = false;
+            hand.missingFrames = 0;
+            hand.candidate = hand.gesture;
+            hand.candidateFrames = 0;
+          }
           cameraButton.disabled = false;
           cameraButton.textContent = "Stop Camera";
           setStatus("Camera on. Hold a gesture steady to change the particle field.");
@@ -971,6 +1096,31 @@
         motionButton.textContent = state.paused ? "Resume motion" : "Pause motion";
         motionButton.setAttribute("aria-pressed", String(state.paused));
       });
+      soundButton.addEventListener("click", async () => {
+        if (state.soundEnabled) {
+          state.soundEnabled = false;
+          soundButton.textContent = "Sound off";
+          soundButton.setAttribute("aria-pressed", "false");
+          if (state.audioContext?.state === "running") await state.audioContext.suspend();
+          return;
+        }
+        try {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) throw new Error("Audio is not supported by this browser.");
+          state.audioContext ??= new AudioContextClass();
+          await state.audioContext.resume();
+          state.soundEnabled = true;
+          soundButton.textContent = "Sound on";
+          soundButton.setAttribute("aria-pressed", "true");
+          playGestureSound(mouseHand.gesture);
+        } catch (error) {
+          console.error("Sound effects could not start.", error);
+          state.soundEnabled = false;
+          soundButton.textContent = "Sound off";
+          soundButton.setAttribute("aria-pressed", "false");
+          setStatus("Sound is unavailable in this browser.", "error");
+        }
+      });
       hideButton.addEventListener("click", () => {
         state.hidden = true;
         document.body.classList.add("ui-hidden");
@@ -988,13 +1138,15 @@
         pointerTarget.x = (event.clientX / window.innerWidth - 0.5) * worldWidth * 0.78;
         pointerTarget.y = (0.5 - event.clientY / window.innerHeight) * worldHeight * 0.78;
         if (state.mouseMode) {
-          state.targetX = pointerTarget.x;
-          state.targetY = pointerTarget.y;
-          if (!state.mouseGestureSelected && state.gesture === "galaxy") {
-            state.gesture = "open";
-            state.candidate = "open";
-            state.candidateFrames = 7;
+          mouseHand.targetX = pointerTarget.x;
+          mouseHand.targetY = pointerTarget.y;
+          if (!state.mouseGestureSelected && mouseHand.gesture === "galaxy") {
+            mouseHand.gesture = "open";
+            mouseHand.candidate = "open";
+            mouseHand.candidateFrames = 7;
+            mouseHand.burst = 1;
             gestureName.textContent = gestureLabels.open;
+            playGestureSound("open");
             setStatus("Mouse mode. Open palm.");
           }
         }
@@ -1006,16 +1158,20 @@
         const editable = event.target instanceof Element && event.target.matches("input, textarea, select");
         if (keyMap[event.key] && state.mouseMode) {
           state.mouseGestureSelected = true;
-          state.candidateFrames = 7;
-          state.candidate = keyMap[event.key];
-          state.gesture = keyMap[event.key];
-          gestureName.textContent = gestureLabels[state.gesture];
-          setStatus(event.key === "0" ? "Mouse mode. Galaxy view." : `Mouse mode. ${gestureLabels[state.gesture]}.`);
+          mouseHand.candidateFrames = 7;
+          mouseHand.candidate = keyMap[event.key];
+          mouseHand.gesture = keyMap[event.key];
+          mouseHand.burst = 1;
+          gestureName.textContent = gestureLabels[mouseHand.gesture];
+          playGestureSound(mouseHand.gesture);
+          setStatus(event.key === "0" ? "Mouse mode. Galaxy view." : `Mouse mode. ${gestureLabels[mouseHand.gesture]}.`);
         } else if (event.key.toLowerCase() === "h" && !editable) {
           if (state.hidden) showButton.click();
           else hideButton.click();
         } else if (event.key.toLowerCase() === "p" && !editable) {
           motionButton.click();
+        } else if (event.key.toLowerCase() === "s" && !editable) {
+          soundButton.click();
         }
       });
 
